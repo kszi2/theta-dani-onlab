@@ -91,6 +91,24 @@ class GraphPathViolationTest {
       main.start()
     }
 
+  /**
+   * As [twoErrors], but both paths meet at `b` before the error: without predicates the second
+   * one's node there is covered by the first one's.
+   */
+  private val mergedErrors: XCFA =
+    xcfa("graph-merged-errors") {
+      val main =
+        procedure("main") {
+          "x" type Int()
+          (init to "a") { nop() }
+          ("a" to "b") { assume("(> x 5)") }
+          ("a" to "b") { assume("(< x (- 5))") }
+          ("a" to final) { assume("(and (<= x 5) (>= x (- 5)))") }
+          ("b" to err) { nop() }
+        }
+      main.start()
+    }
+
   /** As [twoErrors], but the `x > 5` path is infeasible: `x < 3` follows it. */
   private val oneSpurious: XCFA =
     xcfa("graph-one-spurious") {
@@ -162,6 +180,27 @@ class GraphPathViolationTest {
     assertTrue(equivalent(graph, both), "GRAPH_PATHS: $graph")
     assertTrue(equivalent(graph, allPaths), "GRAPH_PATHS $graph, ALL_PATHS $allPaths")
     assertEquals("2", stats["graphPaths"], "$stats")
+  }
+
+  @Test
+  fun `a path below a covered node is not lost`() {
+    val x = mergedErrors.intVar("x").ref
+    val both = Or(Gt(x, Int(5)), Lt(x, Int(-5)))
+    val behavior =
+      behavior(
+        mergedErrors,
+        DssViolationConditions.GRAPH_PATHS,
+        violationMessages = DssViolationMessages.PER_PATH,
+        violationStorage = DssViolationStorage.ORIGIN,
+      )
+
+    val messages = behavior.runInitialAnalysis().filterIsInstance<DssViolationConditionMessage>()
+
+    val conditions = messages.map { it.violationCondition!! }
+    assertTrue(equivalent(Or(conditions), both), "$conditions")
+    // The exact condition of the acyclic block, not the counterexample's path besides it
+    assertEquals(1, conditions.size, "$conditions")
+    assertEquals("1", behavior.statistics()["graphPathsExact"], "${behavior.statistics()}")
   }
 
   @Test

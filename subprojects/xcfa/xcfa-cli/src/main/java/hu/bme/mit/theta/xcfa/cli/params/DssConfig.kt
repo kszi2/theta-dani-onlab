@@ -193,7 +193,8 @@ data class DssConfig(
       "How a block builds the violation conditions it sends: ALL_PATHS (one exact condition over " +
         "all of its paths; blocks with a cycle use PATHS) or PATHS (one per error path found, " +
         "accumulated, as CPAchecker's paper version) or GRAPH_PATHS (PATHS with one condition " +
-        "per feasible target of a CEGAR block checker's reachability graph)",
+        "per feasible target of a CEGAR block checker's reachability graph; an acyclic block whose " +
+        "graph covers a path to a target sends its exact conditions instead)",
   )
   var violationConditions: DssViolationConditions = DssViolationConditions.ALL_PATHS,
   @Parameter(

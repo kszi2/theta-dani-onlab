@@ -17,7 +17,6 @@ package hu.bme.mit.theta.xcfa.analysis.dss.actor
 
 import hu.bme.mit.theta.analysis.Trace
 import hu.bme.mit.theta.analysis.algorithm.arg.ArgNode
-import hu.bme.mit.theta.analysis.algorithm.arg.ArgTrace
 import hu.bme.mit.theta.analysis.ptr.PtrState
 import hu.bme.mit.theta.core.decl.Decls.Param
 import hu.bme.mit.theta.core.decl.VarDecl
@@ -64,6 +63,7 @@ import hu.bme.mit.theta.xcfa.analysis.dss.analysis.tiedAuxVars
 import hu.bme.mit.theta.xcfa.analysis.dss.analysis.withoutAuxVars
 import hu.bme.mit.theta.xcfa.analysis.dss.decomposition.Block
 import hu.bme.mit.theta.xcfa.analysis.proof.LocationInvariants
+import hu.bme.mit.theta.xcfa.analysis.proof.ProofTree
 import hu.bme.mit.theta.xcfa.analysis.reverseMapping
 import hu.bme.mit.theta.xcfa.model.XCFA
 import hu.bme.mit.theta.xcfa.model.XcfaEdge
@@ -86,6 +86,8 @@ private val QUANTIFIED_EXCLUSIONS = java.lang.Boolean.getBoolean("theta.dss.quan
 
 /** How many instances of one known error path a block excludes before its verdict is unknown. */
 private const val MAX_PATH_INSTANCES = 16
+
+private const val MAX_GRAPH_PATHS = 4096
 
 /** CPAchecker's `DssBlockAnalysis`, running a Theta checker on the extracted block. */
 class PredicateBlockBehavior(
@@ -178,10 +180,12 @@ class PredicateBlockBehavior(
     data class Unsafe(val paths: List<PathViolation>) : RunResult
   }
 
+  /** [exact]: the condition of all of the block's paths to the same targets, not of one path. */
   private data class PathViolation(
     val condition: Expr<BoolType>,
     val reachedReceivedViolation: Boolean,
     val edges: List<XcfaEdge>,
+    val exact: Boolean = false,
   )
 
   /** No exact condition over all paths exists, so only per-path ones can be computed. */
@@ -667,8 +671,17 @@ class PredicateBlockBehavior(
       val cexPath = pathViolation(result.asUnsafe().cex, extraction)
       val others =
         if (violationConditionMode != DssViolationConditions.GRAPH_PATHS) emptyList()
-        else graphPaths(result.asUnsafe().proof, extraction, start)
-      return RunResult.Unsafe((listOf(cexPath) + others).distinctBy { it.condition })
+        else
+          graphPaths(
+            result.asUnsafe().proof,
+            extraction,
+            start,
+            violationCondition,
+            keepSpecificationTargets,
+          )
+      // An exact condition already covers the counterexample's path
+      val paths = if (others.any { it.exact }) others else listOf(cexPath) + others
+      return RunResult.Unsafe(paths.distinctBy { it.condition })
     }
     val proof = result.asSafe().proof
     if (recordInvariants) {
@@ -726,31 +739,115 @@ class PredicateBlockBehavior(
   /**
    * GRAPH_PATHS: the error paths to the other target nodes of the checker's graph that are feasible
    * from [start]. Abstract paths, which the checker has not refined yet, may be spurious; the exact
-   * path condition then contradicts the start state. A covered target node still ends its own path
-   * (the second path into an error location is covered by the first); below a covered node, the
-   * graph has no paths.
+   * path condition then contradicts the start state. A path through a covered node goes on in its
+   * covering node's subtree: hidden there, it would be lost, as a received condition is not
+   * searched again. When such a path exists in an acyclic block, the exact conditions over all of
+   * the block's paths are sent instead, as CPAchecker's path formulas keep the paths of a merge
+   * together; listing them would double the paths with every merge.
    */
-  @Suppress("UNCHECKED_CAST")
   private fun graphPaths(
     proof: LocationInvariants,
     extraction: BlockXcfaExtraction,
     start: Summary,
+    violationCondition: Expr<BoolType>?,
+    ownErrors: Boolean,
   ): List<PathViolation> {
     val tree = proof.tree ?: return emptyList()
     val precondition = start.state
-    return tree.nodes
-      .filter { node -> node.isTarget && node.properAncestors().noneMatch { it.isSubsumed } }
-      .mapNotNull { node ->
-        val trace = ArgTrace.to(node as ArgNode<XcfaState<PtrState<*>>, XcfaAction>).toTrace()
-        val path = pathViolation(trace, extraction)
-        if (operators.isUnsat(And(precondition, path.condition))) {
-          statistics.graphPathsInfeasible++
-          null
-        } else {
-          statistics.graphPaths++
-          path
-        }
+    val (traces, complete) = graphTraces(tree, stopAtCovering = !hasCycle)
+    val paths =
+      if (complete || hasCycle) traces.map { pathViolation(it, extraction) }
+      else allPathsViolations(violationCondition, ownErrors)
+    return paths.mapNotNull { path ->
+      if (operators.isUnsat(And(precondition, path.condition))) {
+        statistics.graphPathsInfeasible++
+        null
+      } else {
+        statistics.graphPaths++
+        path
       }
+    }
+  }
+
+  /**
+   * Every path of [tree] from a root to a target node, through coverings: a covered node continues
+   * in its covering node's subtree. A path enters each covering node at most once, which ends the
+   * cycles a block with a loop has. Incomplete beyond [MAX_GRAPH_PATHS] paths, or, with
+   * [stopAtCovering], once a covered node leads to a target.
+   */
+  @Suppress("UNCHECKED_CAST")
+  private fun graphTraces(
+    tree: ProofTree,
+    stopAtCovering: Boolean,
+  ): Pair<List<Trace<XcfaState<PtrState<*>>, XcfaAction>>, Boolean> {
+    val traces = mutableListOf<Trace<XcfaState<PtrState<*>>, XcfaAction>>()
+    var tooMany = false
+    fun visit(
+      node: ArgNode<XcfaState<PtrState<*>>, XcfaAction>,
+      states: List<XcfaState<PtrState<*>>>,
+      actions: List<XcfaAction>,
+      entered: Set<ArgNode<*, *>>,
+    ) {
+      if (tooMany) return
+      if (node.isTarget) {
+        val throughCovering = stopAtCovering && entered.isNotEmpty()
+        if (throughCovering || traces.size >= MAX_GRAPH_PATHS) tooMany = true
+        else traces += Trace.of(states, actions)
+        return
+      }
+      if (!node.isFeasible) return
+      var at = node
+      var seen = entered
+      while (true) {
+        val covering = at.coveringNode.orElse(null) ?: break
+        if (covering in seen) return
+        seen = seen + covering
+        at = covering
+      }
+      at.outEdges.forEach { edge ->
+        visit(edge.target, states + edge.target.state, actions + edge.action, seen)
+      }
+    }
+    tree.nodes
+      .filter { !it.parent.isPresent }
+      .forEach {
+        val root = it as ArgNode<XcfaState<PtrState<*>>, XcfaAction>
+        visit(root, listOf(root.state), emptyList(), emptySet())
+      }
+    return traces to !tooMany
+  }
+
+  /**
+   * The exact conditions of reaching the block's own errors and [violationCondition] over all of
+   * its paths, each standing for a whole set of paths; only an acyclic block has them.
+   */
+  private fun allPathsViolations(
+    violationCondition: Expr<BoolType>?,
+    ownErrors: Boolean,
+  ): List<PathViolation> {
+    statistics.graphPathsExact++
+    val edges = block.edges.toList()
+    val own =
+      ownTargets
+        .takeIf { ownErrors && it.isNotEmpty() }
+        ?.let { targets ->
+          PathViolation(
+            computeViolationCondition(block, targets.associateWith { True() }),
+            false,
+            edges,
+            exact = true,
+          )
+        }
+    val received =
+      violationCondition?.let {
+        PathViolation(
+          computeViolationCondition(block, mapOf(block.finalLocation to it)),
+          true,
+          edges,
+          exact = true,
+        )
+      }
+    return listOfNotNull(own, received)
   }
 
   /**
