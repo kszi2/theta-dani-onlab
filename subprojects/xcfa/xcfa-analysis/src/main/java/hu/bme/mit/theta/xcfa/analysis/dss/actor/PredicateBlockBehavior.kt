@@ -287,9 +287,7 @@ class PredicateBlockBehavior(
         containsViolationInsideBlock = true
         if (result.paths.isEmpty()) reportViolationConditions(targetsOfOwnViolations())
         else {
-          result.paths.forEach {
-            witnesses.recordViolation(DssPathViolation(it.condition, it.edges, false, emptyList()))
-          }
+          result.paths.forEach { witnesses.recordViolation(it.record(emptyList())) }
           val sent = paths.accumulate(result.paths.map { it.condition }, block.isRoot)
           val origins = result.paths.associate { it.condition to originOf(it.edges) }
           reportViolationConditions(if (byOrigin) sent.copy(origins = origins) else sent)
@@ -435,14 +433,7 @@ class PredicateBlockBehavior(
                 originOf(path.edges) +
                   if (path.reachedReceivedViolation) receivedOrigin else emptySet()
             }
-            witnesses.recordViolation(
-              DssPathViolation(
-                path.condition,
-                path.edges,
-                path.reachedReceivedViolation,
-                if (path.reachedReceivedViolation) received else emptyList(),
-              )
-            )
+            witnesses.recordViolation(path.record(received))
           }
         }
       }
@@ -649,22 +640,14 @@ class PredicateBlockBehavior(
     val own =
       ownTargets
         .takeIf { ownErrors && it.isNotEmpty() }
+        ?.associateWith { True() }
         ?.let { targets ->
-          PathViolation(
-            computeViolationCondition(block, targets.associateWith { True() }),
-            false,
-            edges,
-            exact = true,
-          )
+          PathViolation(computeViolationCondition(block, targets), false, edges, targets)
         }
     val received =
       violationCondition?.let {
-        PathViolation(
-          computeViolationCondition(block, mapOf(block.finalLocation to it)),
-          true,
-          edges,
-          exact = true,
-        )
+        val targets = mapOf(block.finalLocation to it)
+        PathViolation(computeViolationCondition(block, targets), true, edges, targets)
       }
     return listOfNotNull(own, received)
   }

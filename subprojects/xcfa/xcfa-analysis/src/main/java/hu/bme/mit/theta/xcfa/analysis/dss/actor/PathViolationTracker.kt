@@ -44,6 +44,7 @@ import hu.bme.mit.theta.xcfa.analysis.proof.LocationInvariants
 import hu.bme.mit.theta.xcfa.analysis.proof.ProofTree
 import hu.bme.mit.theta.xcfa.analysis.reverseMapping
 import hu.bme.mit.theta.xcfa.model.XcfaEdge
+import hu.bme.mit.theta.xcfa.model.XcfaLocation
 import hu.bme.mit.theta.xcfa.passes.changeVars
 import hu.bme.mit.theta.xcfa.utils.collectVars
 
@@ -54,15 +55,25 @@ private const val MAX_GRAPH_PATHS = 4096
 
 /**
  * One error path through a block: the weakest precondition along it, whether it ends in the
- * received violation condition rather than an error location of the block, and its edges. [exact]:
- * the condition of all of the block's paths to the same targets, not of one path.
+ * received violation condition rather than an error location of the block, and its edges. With
+ * [targets], the condition of all of the block's paths to them, not of one path ([edges] are then
+ * all of the block's).
  */
 internal data class PathViolation(
   val condition: Expr<BoolType>,
   val reachedReceivedViolation: Boolean,
   val edges: List<XcfaEdge>,
-  val exact: Boolean = false,
-)
+  val targets: Map<XcfaLocation, Expr<BoolType>>? = null,
+) {
+  val exact: Boolean
+    get() = targets != null
+
+  fun record(received: List<Pair<String, Expr<BoolType>>>): DssViolationRecord {
+    val used = if (reachedReceivedViolation) received else emptyList()
+    return if (targets != null) DssAllPathsViolation(condition, targets, used)
+    else DssPathViolation(condition, edges, reachedReceivedViolation, used)
+  }
+}
 
 /**
  * Violation conditions to send; [addPaths] ones each name one more path (PER_PATH), with its origin

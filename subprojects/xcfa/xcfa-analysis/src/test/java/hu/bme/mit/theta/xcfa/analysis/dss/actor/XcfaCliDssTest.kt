@@ -506,6 +506,24 @@ class XcfaCliDssTest {
     assertTrue(verdict.contains(expected("counter_unsafe"))) { verdict }
   }
 
+  /**
+   * The error needs the loop's other branch in the laps before it; without predicates, that
+   * branch's node is covered where the two meet, and its path must still reach the root.
+   */
+  @Test
+  fun `CPAchecker's options find a violation behind a covered branch`() {
+    val verdict =
+      dssVerdict(
+        "branch_counter_unsafe",
+        "--dss-decomposition",
+        "MERGE",
+        "--dss-solver",
+        "Z3:new",
+        *cpacheckerOptions,
+      )
+    assertTrue(verdict.contains(expected("branch_counter_unsafe"))) { verdict }
+  }
+
   /** CPAchecker's DSS, as the `--dss-*` options emulate it. */
   private val cpacheckerOptions =
     arrayOf(
