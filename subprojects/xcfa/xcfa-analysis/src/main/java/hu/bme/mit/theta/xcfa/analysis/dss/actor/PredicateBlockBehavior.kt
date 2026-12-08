@@ -585,8 +585,11 @@ class PredicateBlockBehavior(
       val cexPath = pathViolationOf(block.id, unsafe.cex, extraction, programVars)
       val others =
         if (options.violations.conditions != DssViolationConditions.GRAPH_PATHS) emptyList()
-        else graphPaths(unsafe.proof, extraction, start)
-      return RunResult.Unsafe((listOf(cexPath) + others).distinctBy { it.condition })
+        else
+          graphPaths(unsafe.proof, extraction, start, violationCondition, keepSpecificationTargets)
+      // An exact condition already covers the counterexample's path
+      val paths = if (others.any { it.exact }) others else listOf(cexPath) + others
+      return RunResult.Unsafe(paths.distinctBy { it.condition })
     }
     val proof = result.asSafe().proof
     // Witness invariants need a start state that covers the block's entries; a retracted
@@ -610,18 +613,60 @@ class PredicateBlockBehavior(
   /**
    * GRAPH_PATHS: the error paths of the checker's graph that are feasible from [start]. An abstract
    * path the checker has not refined yet may be spurious: its exact condition contradicts [start].
+   * When a path through a covered node reaches a target in an acyclic block, the exact conditions
+   * over all of the block's paths are sent instead, as CPAchecker's path formulas keep the paths of
+   * a merge together; listing them would double the paths with every merge.
    */
   private fun graphPaths(
     proof: LocationInvariants,
     extraction: BlockXcfaExtraction,
     start: BlockSummary,
+    violationCondition: Expr<BoolType>?,
+    ownErrors: Boolean,
   ): List<PathViolation> {
     val precondition = And(start.state, startRestriction())
-    return graphPathViolationsOf(block.id, proof, extraction, programVars).filter { path ->
+    val (listed, complete) =
+      graphPathViolationsOf(block.id, proof, extraction, programVars, stopAtCovering = !hasCycle)
+    val candidates =
+      if (complete || hasCycle) listed else allPathsViolations(violationCondition, ownErrors)
+    return candidates.filter { path ->
       val feasible = !operators.isUnsat(And(precondition, path.condition))
       if (feasible) statistics.graphPaths++ else statistics.graphPathsInfeasible++
       feasible
     }
+  }
+
+  /**
+   * The exact conditions of reaching the block's own errors and [violationCondition] over all of
+   * its paths, each standing for a whole set of paths; only an acyclic block has them.
+   */
+  private fun allPathsViolations(
+    violationCondition: Expr<BoolType>?,
+    ownErrors: Boolean,
+  ): List<PathViolation> {
+    statistics.graphPathsExact++
+    val edges = block.edges.toList()
+    val own =
+      ownTargets
+        .takeIf { ownErrors && it.isNotEmpty() }
+        ?.let { targets ->
+          PathViolation(
+            computeViolationCondition(block, targets.associateWith { True() }),
+            false,
+            edges,
+            exact = true,
+          )
+        }
+    val received =
+      violationCondition?.let {
+        PathViolation(
+          computeViolationCondition(block, mapOf(block.finalLocation to it)),
+          true,
+          edges,
+          exact = true,
+        )
+      }
+    return listOfNotNull(own, received)
   }
 
   /** The postconditions and precisions a run hands on pass here; they may get weaker. */

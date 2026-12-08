@@ -67,6 +67,7 @@ class DssBlockStatistics {
   var treePostconditionFailures = 0
   var graphPaths = 0
   var graphPathsInfeasible = 0
+  var graphPathsExact = 0
   var pathInstances = 0
 
   fun toMap(): Map<String, String> =
@@ -89,6 +90,7 @@ class DssBlockStatistics {
         "treePostFailed" to treePostconditionFailures,
         "graphPaths" to graphPaths,
         "graphPathsInfeasible" to graphPathsInfeasible,
+        "graphPathsExact" to graphPathsExact,
         "pathInstances" to pathInstances,
       )
       .mapValues { it.value.toString() }

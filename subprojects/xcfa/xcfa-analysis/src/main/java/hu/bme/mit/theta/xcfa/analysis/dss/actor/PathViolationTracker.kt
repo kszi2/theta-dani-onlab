@@ -17,7 +17,6 @@ package hu.bme.mit.theta.xcfa.analysis.dss.actor
 
 import hu.bme.mit.theta.analysis.Trace
 import hu.bme.mit.theta.analysis.algorithm.arg.ArgNode
-import hu.bme.mit.theta.analysis.algorithm.arg.ArgTrace
 import hu.bme.mit.theta.analysis.ptr.PtrState
 import hu.bme.mit.theta.core.decl.Decls.Param
 import hu.bme.mit.theta.core.decl.VarDecl
@@ -42,6 +41,7 @@ import hu.bme.mit.theta.xcfa.analysis.dss.analysis.instantiateAuxVars
 import hu.bme.mit.theta.xcfa.analysis.dss.analysis.tiedAuxVars
 import hu.bme.mit.theta.xcfa.analysis.dss.analysis.withoutAuxVars
 import hu.bme.mit.theta.xcfa.analysis.proof.LocationInvariants
+import hu.bme.mit.theta.xcfa.analysis.proof.ProofTree
 import hu.bme.mit.theta.xcfa.analysis.reverseMapping
 import hu.bme.mit.theta.xcfa.model.XcfaEdge
 import hu.bme.mit.theta.xcfa.passes.changeVars
@@ -50,14 +50,18 @@ import hu.bme.mit.theta.xcfa.utils.collectVars
 /** How many instances of one known error path a block excludes before its verdict is unknown. */
 private const val MAX_PATH_INSTANCES = 16
 
+private const val MAX_GRAPH_PATHS = 4096
+
 /**
  * One error path through a block: the weakest precondition along it, whether it ends in the
- * received violation condition rather than an error location of the block, and its edges.
+ * received violation condition rather than an error location of the block, and its edges. [exact]:
+ * the condition of all of the block's paths to the same targets, not of one path.
  */
 internal data class PathViolation(
   val condition: Expr<BoolType>,
   val reachedReceivedViolation: Boolean,
   val edges: List<XcfaEdge>,
+  val exact: Boolean = false,
 )
 
 /**
@@ -124,24 +128,68 @@ internal fun pathViolationOf(
 
 /**
  * GRAPH_PATHS: the error paths to the target nodes of a CEGAR checker's graph [proof], which may be
- * spurious (abstract paths not refined yet). A covered target node still ends its own path (the
- * second path into an error location is covered by the first); below a covered node, the graph has
- * no paths.
+ * spurious (abstract paths not refined yet), and whether they are all of them. A path through a
+ * covered node goes on in its covering node's subtree: hidden there, it would be lost, as a
+ * received condition is not searched again. Incomplete beyond [MAX_GRAPH_PATHS] paths, or, with
+ * [stopAtCovering], once a covered node leads to a target.
  */
-@Suppress("UNCHECKED_CAST")
 internal fun graphPathViolationsOf(
   blockId: String,
   proof: LocationInvariants,
   extraction: BlockXcfaExtraction,
   programVars: Set<VarDecl<*>>,
-): List<PathViolation> {
-  val tree = proof.tree ?: return emptyList()
-  return tree.nodes
-    .filter { node -> node.isTarget && node.properAncestors().noneMatch { it.isSubsumed } }
-    .map { node ->
-      val trace = ArgTrace.to(node as ArgNode<XcfaState<PtrState<*>>, XcfaAction>).toTrace()
-      pathViolationOf(blockId, trace, extraction, programVars)
+  stopAtCovering: Boolean,
+): Pair<List<PathViolation>, Boolean> {
+  val tree = proof.tree ?: return emptyList<PathViolation>() to true
+  val (traces, complete) = graphTraces(tree, stopAtCovering)
+  return traces.map { pathViolationOf(blockId, it, extraction, programVars) } to complete
+}
+
+/**
+ * Every path of [tree] from a root to a target node, through coverings: a covered node continues in
+ * its covering node's subtree. A path enters each covering node at most once, which ends the cycles
+ * a block with a loop has.
+ */
+@Suppress("UNCHECKED_CAST")
+private fun graphTraces(
+  tree: ProofTree,
+  stopAtCovering: Boolean,
+): Pair<List<Trace<XcfaState<PtrState<*>>, XcfaAction>>, Boolean> {
+  val traces = mutableListOf<Trace<XcfaState<PtrState<*>>, XcfaAction>>()
+  var incomplete = false
+  fun visit(
+    node: ArgNode<XcfaState<PtrState<*>>, XcfaAction>,
+    states: List<XcfaState<PtrState<*>>>,
+    actions: List<XcfaAction>,
+    entered: Set<ArgNode<*, *>>,
+  ) {
+    if (incomplete) return
+    if (node.isTarget) {
+      val throughCovering = stopAtCovering && entered.isNotEmpty()
+      if (throughCovering || traces.size >= MAX_GRAPH_PATHS) incomplete = true
+      else traces += Trace.of(states, actions)
+      return
     }
+    if (!node.isFeasible) return
+    var at = node
+    var seen = entered
+    while (true) {
+      val covering = at.coveringNode.orElse(null) ?: break
+      if (covering in seen) return
+      seen = seen + covering
+      at = covering
+    }
+    at.outEdges.forEach { edge ->
+      visit(edge.target, states + edge.target.state, actions + edge.action, seen)
+    }
+  }
+  tree.nodes
+    .filter { !it.parent.isPresent }
+    .forEach {
+      val root = it as ArgNode<XcfaState<PtrState<*>>, XcfaAction>
+      visit(root, listOf(root.state), emptyList(), emptySet())
+    }
+  return traces to !incomplete
 }
 
 /**

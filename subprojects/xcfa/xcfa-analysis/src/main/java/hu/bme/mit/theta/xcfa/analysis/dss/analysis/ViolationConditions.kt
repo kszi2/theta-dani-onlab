@@ -122,6 +122,8 @@ enum class DssViolationConditions {
    * is feasible from the start state, not only the counterexample's: CPAchecker's paper version
    * reports a path to every target state of its ARG. Fully explored with `--dss-cegar-refinement
    * MULTI_SEQ`; blocks whose checker keeps no graph (BMC, KIND, IMC) get the counterexample's path.
+   * Paths through covered nodes count too; where one reaches a target in an acyclic block, the
+   * block sends its exact conditions over all paths instead, as CPAchecker's path formulas do.
    */
   GRAPH_PATHS,
 }
