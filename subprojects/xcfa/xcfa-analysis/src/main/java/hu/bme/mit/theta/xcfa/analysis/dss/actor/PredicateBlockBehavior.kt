@@ -180,13 +180,25 @@ class PredicateBlockBehavior(
     data class Unsafe(val paths: List<PathViolation>) : RunResult
   }
 
-  /** [exact]: the condition of all of the block's paths to the same targets, not of one path. */
+  /**
+   * With [targets], the condition of all of the block's paths to them, not of one path ([edges] are
+   * then all of the block's).
+   */
   private data class PathViolation(
     val condition: Expr<BoolType>,
     val reachedReceivedViolation: Boolean,
     val edges: List<XcfaEdge>,
-    val exact: Boolean = false,
-  )
+    val targets: Map<XcfaLocation, Expr<BoolType>>? = null,
+  ) {
+    val exact: Boolean
+      get() = targets != null
+
+    fun record(received: List<Pair<String, Expr<BoolType>>>): DssViolationRecord {
+      val used = if (reachedReceivedViolation) received else emptyList()
+      return if (targets != null) DssAllPathsViolation(condition, targets, used)
+      else DssPathViolation(condition, edges, reachedReceivedViolation, used)
+    }
+  }
 
   /** No exact condition over all paths exists, so only per-path ones can be computed. */
   private val hasCycle: Boolean by lazy { hasInternalCycle(block) }
@@ -388,7 +400,7 @@ class PredicateBlockBehavior(
         if (result.paths.isEmpty()) reportViolationConditions(targetsOfOwnViolations())
         else {
           result.paths.forEach {
-            violationRecords += DssPathViolation(it.condition, it.edges, false, emptyList())
+            violationRecords += it.record(emptyList())
             if (byOrigin) sentPathStarts += it.condition to True()
           }
           val sent = accumulatePathViolations(result.paths.map { it.condition })
@@ -554,13 +566,7 @@ class PredicateBlockBehavior(
                 originOf(path.edges) +
                   if (path.reachedReceivedViolation) receivedOrigin else emptySet()
             }
-            violationRecords +=
-              DssPathViolation(
-                path.condition,
-                path.edges,
-                path.reachedReceivedViolation,
-                if (path.reachedReceivedViolation) received else emptyList(),
-              )
+            violationRecords += path.record(received)
           }
         }
       }
@@ -830,22 +836,14 @@ class PredicateBlockBehavior(
     val own =
       ownTargets
         .takeIf { ownErrors && it.isNotEmpty() }
+        ?.associateWith { True() }
         ?.let { targets ->
-          PathViolation(
-            computeViolationCondition(block, targets.associateWith { True() }),
-            false,
-            edges,
-            exact = true,
-          )
+          PathViolation(computeViolationCondition(block, targets), false, edges, targets)
         }
     val received =
       violationCondition?.let {
-        PathViolation(
-          computeViolationCondition(block, mapOf(block.finalLocation to it)),
-          true,
-          edges,
-          exact = true,
-        )
+        val targets = mapOf(block.finalLocation to it)
+        PathViolation(computeViolationCondition(block, targets), true, edges, targets)
       }
     return listOfNotNull(own, received)
   }
