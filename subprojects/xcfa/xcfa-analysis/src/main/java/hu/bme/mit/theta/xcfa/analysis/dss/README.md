@@ -67,7 +67,8 @@ CPAchecker does; a new precondition is still analyzed under all of them at once)
 `--dss-violation-storage ORIGIN` (with PER_PATH: received conditions kept by the edges of their
 path, as CPAchecker's `DCPAAlgorithm.errors`, and a new precondition reruns the block once under
 each; the postcondition comes from a run under all of them, or, with `--dss-origin-postcondition
-NO_CONDITIONS` and `--dss-reset-precision`, from a run without them, as in CPAchecker),
+NO_CONDITIONS` and `--dss-reset-precision`, from a run without them, as in CPAchecker; with
+`--dss-precondition-handling CPACHECKER`, from the reruns under each condition instead),
 `--dss-precondition-handling CPACHECKER` (with ORIGIN: CPAchecker's rules for when a block
 reruns, from which states, and when it may send, `DssPreconditionHandling`),
 `--dss-new-origin-from-top` (with ORIGIN: a condition with a new origin, in a block with loop
@@ -78,9 +79,10 @@ CPAchecker).
 
 Together, `--dss-reset-precision --dss-start-state-atoms false --dss-violation-conditions
 GRAPH_PATHS --dss-cegar-refinement MULTI_SEQ --dss-violation-messages PER_PATH
---dss-violation-storage ORIGIN --dss-origin-postcondition NO_CONDITIONS
---dss-precondition-handling CPACHECKER --dss-new-origin-from-top` is the configuration closest to
-CPAchecker's DSS (`XcfaCliDssTest` runs it on every decomposition).
+--dss-violation-storage ORIGIN --dss-precondition-handling CPACHECKER --dss-new-origin-from-top`
+is the configuration closest to CPAchecker's DSS (`XcfaCliDssTest` runs it on every
+decomposition). As in CPAchecker, a block then sends a postcondition only from an analysis in
+which no run reaches a target; `--dss-origin-postcondition` has no effect.
 
 ## Packages
 

@@ -147,7 +147,10 @@ enum class DssViolationStorage {
   ORIGIN,
 }
 
-/** With [DssViolationStorage.ORIGIN], the run a new precondition's postcondition comes from. */
+/**
+ * With [DssViolationStorage.ORIGIN], the run a new precondition's postcondition comes from. Not
+ * with [DssPreconditionHandling.CPACHECKER], whose reruns under each received condition send it.
+ */
 enum class DssOriginPostcondition {
   /**
    * A run under all kept conditions, as with [DssViolationStorage.SENDER]; its paths into them are

@@ -235,7 +235,8 @@ data class DssConfig(
     description =
       "With --dss-violation-storage ORIGIN, the run a new precondition's postcondition comes " +
         "from: KEPT_CONDITIONS (under all kept violation conditions) or NO_CONDITIONS (without " +
-        "them, as CPAchecker; needs --dss-reset-precision, without which loops do not converge)",
+        "them, as CPAchecker; needs --dss-reset-precision, without which loops do not converge); " +
+        "no effect with --dss-precondition-handling CPACHECKER",
   )
   var originPostcondition: DssOriginPostcondition = DssOriginPostcondition.KEPT_CONDITIONS,
   @Parameter(
