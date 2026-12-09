@@ -210,12 +210,6 @@ class PredicateBlockBehavior(
   private val pathViolationsSoFar = linkedSetOf<Expr<BoolType>>()
 
   /**
-   * ORIGIN: the start states each path was sent from. The receiver keeps no condition whose origin
-   * includes a kept one's, so a known path found from a new start state is sent again.
-   */
-  private val sentPathStarts = hashSetOf<Pair<Expr<BoolType>, Expr<BoolType>>>()
-
-  /**
    * Whether the last analysis found a new error path: then the block's other paths are still to be
    * searched, also when the predecessor answers with an unchanged postcondition.
    */
@@ -352,8 +346,8 @@ class PredicateBlockBehavior(
     val sender = message.senderId
     statistics.violationConditionsReceived++
     if (operators.isUnsat(condition)) return emptyList()
-    // A repeat is a known path found from a new start state (see sentPathStarts)
-    if (condition in receivedOrigins) return analyzeReceived(listOf(sender to condition))
+    // A sender never sends a path twice
+    if (condition in receivedOrigins) return emptyList()
     receivedOrigins[condition] = message.origin
     if (keptOrigins.none { message.origin.containsAll(it) }) {
       keptOrigins += message.origin
@@ -399,10 +393,7 @@ class PredicateBlockBehavior(
         containsViolationInsideBlock = true
         if (result.paths.isEmpty()) reportViolationConditions(targetsOfOwnViolations())
         else {
-          result.paths.forEach {
-            violationRecords += it.record(emptyList())
-            if (byOrigin) sentPathStarts += it.condition to True()
-          }
+          result.paths.forEach { violationRecords += it.record(emptyList()) }
           val sent = accumulatePathViolations(result.paths.map { it.condition })
           val origins = result.paths.associate { it.condition to originOf(it.edges) }
           reportViolationConditions(if (byOrigin) sent.copy(origins = origins) else sent)
@@ -561,7 +552,6 @@ class PredicateBlockBehavior(
             if (!recordPaths) continue
             pathViolations += path.condition
             if (byOrigin) {
-              sentPathStarts += path.condition to startState.state
               pathOrigins[path.condition] =
                 originOf(path.edges) +
                   if (path.reachedReceivedViolation) receivedOrigin else emptySet()
@@ -857,11 +847,7 @@ class PredicateBlockBehavior(
     result: RunResult.Unsafe,
     violationCondition: Expr<BoolType>?,
   ): List<PathViolation> {
-    val fresh =
-      result.paths.filter {
-        it.condition !in pathViolationsSoFar ||
-          (byOrigin && (it.condition to start.state) !in sentPathStarts)
-      }
+    val fresh = result.paths.filter { it.condition !in pathViolationsSoFar }
     if (fresh.isNotEmpty() || result.paths.isEmpty() || !knownPathSearch) return fresh
     return newPathFrom(start, violationCondition)
   }
@@ -1007,9 +993,8 @@ class PredicateBlockBehavior(
     pathViolationsSoFar += fresh
     pathsPending = !block.isRoot && fresh.isNotEmpty()
     if (new.isEmpty()) return SentViolations.NONE
-    // ORIGIN: [new] also holds known paths found from a new start state, to be sent again
     return if (violationMessages == DssViolationMessages.PER_PATH)
-      SentViolations(if (byOrigin) new.distinct() else fresh, addPaths = true)
+      SentViolations(fresh, addPaths = true)
     else SentViolations.of(Or(pathViolationsSoFar))
   }
 

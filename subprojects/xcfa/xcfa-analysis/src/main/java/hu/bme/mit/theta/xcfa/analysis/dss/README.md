@@ -123,9 +123,6 @@ Checkers are injected as `(XCFA) -> XcfaChecker`, so these packages do not depen
   a loop that wait for each other's soundness never rerun: quiescence would report a wrong SAFE.
   Every received condition, kept or not, reruns when complete preconditions change, or when they
   stop being complete after a run from them.
-* **A known path found from a new start state is sent again** (`--dss-violation-storage ORIGIN`):
-  the receiver does not keep a condition whose path includes a kept one's, so a path sent once and
-  refuted under the old preconditions would be lost; the receiver reanalyzes such a repeat.
 * **Witnesses**: correctness witnesses from the block invariants, violation witnesses stitched along
   the violation conditions. CPAchecker's DSS reports none. An UNSAFE whose path cannot be stitched
   is reported as unknown.
