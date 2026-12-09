@@ -410,8 +410,9 @@ class PredicateBlockBehavior(
           }
         }
         is RunResult.Unsafe -> {
-          // The checker stopped at the cex, so the postcondition needs a run without targets
-          if (keepSummaries && !speculative) {
+          // The checker stopped at the cex, so the postcondition needs a run without targets;
+          // CPACHECKER sends no postcondition from an analysis that reaches a target
+          if (keepSummaries && !speculative && cpachecker == null) {
             val summary =
               run(startState, violationCondition = null, keepSpecificationTargets = false)
             // Dropping these states would leave the postcondition short of what its inputs name

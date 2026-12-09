@@ -110,7 +110,8 @@ Checkers are injected as `(XCFA) -> XcfaChecker`, so these packages do not depen
   both entry and exit of a block gets separate entry and exit clones; no ghost edges are needed.
 * **One counterexample instead of an ARG.** Violation conditions are computed from the block's own
   paths, covering all of its targets at once. The postcondition of an unsafe run comes from a second
-  run without targets.
+  run without targets; with `--dss-precondition-handling CPACHECKER` there is none, as CPAchecker
+  sends no postcondition from an analysis that reaches a target.
 * **Blocks with an internal cycle** (Theta-only decompositions) get per-path violation conditions:
   the weakest precondition along each counterexample, accumulated as a disjunction (one message per
   path with `--dss-violation-messages PER_PATH`).

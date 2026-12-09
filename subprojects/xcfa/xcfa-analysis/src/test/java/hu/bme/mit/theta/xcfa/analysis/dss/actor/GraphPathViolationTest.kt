@@ -386,6 +386,43 @@ class GraphPathViolationTest {
   }
 
   @Test
+  fun `with CPAchecker's precondition handling, an unsafe analysis has no second run`() {
+    val x = twoErrors.intVar("x").ref
+    val procedure = twoErrors.procedures.single()
+    val block =
+      SingleBlockDecomposition.decompose(procedure).root.copy(predecessorIds = setOf("pred"))
+    val behavior =
+      PredicateBlockBehavior(
+        twoErrors,
+        procedure,
+        block,
+        roster(Refinement.SEQ_ITP, false),
+        DssBlockOptions(
+          precision = DssPrecisionOptions(globalPredicatePool = false),
+          violations =
+            DssViolationOptions(
+              conditions = DssViolationConditions.PATHS,
+              messages = DssViolationMessages.PER_PATH,
+              storage = DssViolationStorage.ORIGIN,
+            ),
+          preconditionHandling = DssPreconditionHandling.CPACHECKER,
+        ),
+      )
+    fun analyses() = behavior.statistics().getValue("analyses").toInt()
+    behavior.onPostCondition(DssPostConditionMessage("pred", Gt(x, Int(5))))
+    val before = analyses()
+
+    // From x > 5 the error is reachable, so the analysis sends no postcondition
+    val sent =
+      behavior.onViolationCondition(
+        DssViolationConditionMessage("succ", Gt(x, Int(100)), addsPath = true, origin = setOf("e"))
+      )
+
+    assertTrue(sent.none { it is DssPostConditionMessage }, "no postcondition is sent: $sent")
+    assertEquals(before + 1, analyses(), "one run, without a second one for the postcondition")
+  }
+
+  @Test
   fun `with CPAchecker's precondition handling, a silent loop predecessor means a run from top`() {
     val x = twoErrors.intVar("x").ref
     val procedure = twoErrors.procedures.single()
